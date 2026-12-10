@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered institutional analyst or administrator profile.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address",
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User full display name",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["analyst", "admin"],
+          "description": "Application access role"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+    },
+    "BudgetDataset": {
+      "title": "BudgetDataset",
+      "description": "Metadata and top-level KPIs for an imported budget execution workbook.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "year": {
+          "type": "integer",
+          "description": "Execution fiscal year (e.g. 2026)"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "sheetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "totalRecords": {
+          "type": "integer"
+        },
+        "validProjectCount": {
+          "type": "integer"
+        },
+        "excludedRecordsCount": {
+          "type": "integer"
+        },
+        "totalExecuted": {
+          "type": "number"
+        },
+        "rawChunkCount": {
+          "type": "integer"
+        },
+        "summaryChunkCount": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["importing", "ready", "archived"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "year",
+        "name",
+        "fileName",
+        "sheetName",
+        "totalRecords",
+        "validProjectCount",
+        "excludedRecordsCount",
+        "totalExecuted",
+        "rawChunkCount",
+        "summaryChunkCount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RawRecordChunk": {
+      "title": "RawRecordChunk",
+      "description": "Chunk of original unaltered Excel rows from EJECUCIÓN TODOS separated from aggregated project totals.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "datasetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "recordCount": {
+          "type": "integer"
+        },
+        "records": {
+          "type": "array",
+          "description": "Bounded array (max 500) of original execution records."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "datasetId", "chunkIndex", "recordCount", "records", "createdAt"]
+    },
+    "AggregatedProjectChunk": {
+      "title": "AggregatedProjectChunk",
+      "description": "Chunk of aggregated project summaries grouped by Proyecto, separated from raw rows.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "datasetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "projectCount": {
+          "type": "integer"
+        },
+        "projects": {
+          "type": "array",
+          "description": "Bounded array (max 500) of aggregated project summary objects."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "datasetId", "chunkIndex", "projectCount", "projects", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile isolated to owner or verified admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Admin role directory (client write-protected)."
+    },
+    "/datasets/{datasetId}": {
+      "schema": { "$ref": "#/entities/BudgetDataset" },
+      "description": "Imported budget execution datasets with fiscal year and KPIs."
+    },
+    "/datasets/{datasetId}/rawChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/RawRecordChunk" },
+      "description": "Original unaltered Excel execution records stored in bounded chunks."
+    },
+    "/datasets/{datasetId}/projectChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/AggregatedProjectChunk" },
+      "description": "Aggregated project execution summaries separated from raw records."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Sistema de Consulta de Ejecución de Proyectos 2026",
+  "description": "Plataforma institucional de consulta rápida, análisis y seguimiento de la ejecución presupuestal de proyectos 2026.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

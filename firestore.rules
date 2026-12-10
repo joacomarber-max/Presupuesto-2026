@@ -1,0 +1,209 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'joacomarber@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 256 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 200)) &&
+        data.role in ['analyst', 'admin'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBudgetDataset(data, datasetId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'year', 'name', 'fileName', 'sheetName',
+          'totalRecords', 'validProjectCount', 'excludedRecordsCount',
+          'totalExecuted', 'rawChunkCount', 'summaryChunkCount',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'year', 'name', 'fileName', 'sheetName',
+          'totalRecords', 'validProjectCount', 'excludedRecordsCount',
+          'totalExecuted', 'rawChunkCount', 'summaryChunkCount',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == datasetId && isValidId(data.id) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.year is int && data.year >= 2000 && data.year <= 2100 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255 &&
+        data.sheetName is string && data.sheetName.size() >= 1 && data.sheetName.size() <= 100 &&
+        data.totalRecords is int && data.totalRecords >= 0 &&
+        data.validProjectCount is int && data.validProjectCount >= 0 &&
+        data.excludedRecordsCount is int && data.excludedRecordsCount >= 0 &&
+        (data.totalExecuted is int || data.totalExecuted is float) &&
+        data.rawChunkCount is int && data.rawChunkCount >= 0 &&
+        data.summaryChunkCount is int && data.summaryChunkCount >= 0 &&
+        data.status in ['importing', 'ready', 'archived'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRawChunk(data, datasetId) {
+      return data.keys().hasAll(['ownerId', 'datasetId', 'chunkIndex', 'recordCount', 'records', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'datasetId', 'chunkIndex', 'recordCount', 'records', 'createdAt']) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.datasetId is string && data.datasetId == datasetId && isValidId(data.datasetId) &&
+        data.chunkIndex is int && data.chunkIndex >= 0 &&
+        data.recordCount is int && data.recordCount >= 0 && data.recordCount <= 500 &&
+        data.records is list && data.records.size() <= 500 &&
+        (data.records.size() == 0 || data.records[0] is map) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProjectChunk(data, datasetId) {
+      return data.keys().hasAll(['ownerId', 'datasetId', 'chunkIndex', 'projectCount', 'projects', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'datasetId', 'chunkIndex', 'projectCount', 'projects', 'createdAt']) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.datasetId is string && data.datasetId == datasetId && isValidId(data.datasetId) &&
+        data.chunkIndex is int && data.chunkIndex >= 0 &&
+        data.projectCount is int && data.projectCount >= 0 && data.projectCount <= 500 &&
+        data.projects is list && data.projects.size() <= 500 &&
+        (data.projects.size() == 0 || data.projects[0] is map) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admins directory: read-only for self or admin, no client writes
+    match /admins/{adminId} {
+      allow get: if isVerified() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // User profiles: strict PII isolation
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().role == 'analyst' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Budget datasets
+    match /datasets/{datasetId} {
+      allow get: if isVerified() && isValidId(datasetId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(datasetId) &&
+        isValidBudgetDataset(incoming(), datasetId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(datasetId) &&
+        isValidBudgetDataset(incoming(), datasetId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status != 'archived' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'fileName', 'sheetName', 'totalRecords', 'validProjectCount',
+              'excludedRecordsCount', 'totalExecuted', 'rawChunkCount',
+              'summaryChunkCount', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(datasetId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Raw execution records chunks (Master Gate checks parent dataset ownership)
+      match /rawChunks/{chunkId} {
+        allow get: if isVerified() && isValidId(datasetId) && isValidId(chunkId) &&
+          (existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerified() &&
+          isValidId(datasetId) &&
+          isValidId(chunkId) &&
+          isValidRawChunk(incoming(), datasetId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/datasets/$(datasetId)) &&
+          get(/databases/$(database)/documents/datasets/$(datasetId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(datasetId) && isValidId(chunkId) &&
+          (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // Aggregated project summaries chunks (Master Gate checks parent dataset ownership)
+      match /projectChunks/{chunkId} {
+        allow get: if isVerified() && isValidId(datasetId) && isValidId(chunkId) &&
+          (existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerified() &&
+          isValidId(datasetId) &&
+          isValidId(chunkId) &&
+          isValidProjectChunk(incoming(), datasetId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/datasets/$(datasetId)) &&
+          get(/databases/$(database)/documents/datasets/$(datasetId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(datasetId) && isValidId(chunkId) &&
+          (existing().ownerId == request.auth.uid || isAdmin());
+      }
+    }
+  }
+}
